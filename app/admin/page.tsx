@@ -1,963 +1,675 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
 import Link from 'next/link'
-import { Lock, ExternalLink, ArrowLeft, LogOut, Upload, Loader2, Sparkles, ImagePlus } from 'lucide-react'
+import {
+  Lock,
+  ExternalLink,
+  ArrowLeft,
+  LogOut,
+  Upload,
+  FileText,
+  Loader2,
+  ImagePlus,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import type { CivicIssue, IssueCategory, IssueStatus } from '@/lib/supabase'
-import { getCivicIssues, updateCivicIssueStatus, uploadIssuePhoto } from '@/lib/db'
+import { uploadIssuePhoto, getCivicIssues, updateCivicIssueStatus } from '@/lib/db'
+import { parseWhatsAppExport } from '@/lib/whatsapp-parser'
+import type { ParsedCivicReport } from '@/lib/whatsapp-parser'
 
+const AUTH_KEY = 'civicwatch_admin_auth'
 const ADMIN_PASSCODE = 'Sai@1234'
-const AUTH_STORAGE_KEY = 'civicwatch_admin_auth'
-const INSERT_CHUNK_SIZE = 50
+const DEFAULT_LAT = 19.2215
+const DEFAULT_LNG = 73.1368
+const INSERT_CHUNK_SIZE = 200
 
 const CATEGORIES: IssueCategory[] = ['Garbage', 'Pothole', 'Waterlogging', 'Streetlight', 'Other']
 const STATUSES: IssueStatus[] = ['OPEN', 'IN_PROGRESS', 'RESOLVED']
-const IMPORT_STATUS_OPTIONS: IssueStatus[] = ['RESOLVED', 'OPEN', 'IN_PROGRESS']
 
-const STATUS_LABELS: Record<IssueStatus, string> = {
-  OPEN: 'OPEN',
-  IN_PROGRESS: 'IN PROGRESS',
-  RESOLVED: 'RESOLVED',
+const CATEGORY_STYLES: Record<IssueCategory, string> = {
+  Garbage: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30',
+  Pothole: 'bg-orange-500/10 text-orange-300 border-orange-500/30',
+  Waterlogging: 'bg-sky-500/10 text-sky-300 border-sky-500/30',
+  Streetlight: 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30',
+  Other: 'bg-zinc-500/10 text-zinc-300 border-zinc-500/30',
 }
 
-const STATUS_DOT_STYLES: Record<IssueStatus, string> = {
-  OPEN: 'bg-rose-500',
-  IN_PROGRESS: 'bg-sky-500',
+const STATUS_DOT: Record<IssueStatus, string> = {
+  OPEN: 'bg-red-500',
+  IN_PROGRESS: 'bg-amber-400',
   RESOLVED: 'bg-emerald-500',
 }
 
-const STATUS_TEXT_STYLES: Record<IssueStatus, string> = {
-  OPEN: 'text-rose-400',
-  IN_PROGRESS: 'text-sky-400',
-  RESOLVED: 'text-emerald-400',
+const STATUS_TEXT: Record<IssueStatus, string> = {
+  OPEN: 'text-red-300',
+  IN_PROGRESS: 'text-amber-300',
+  RESOLVED: 'text-emerald-300',
 }
 
-const ARCHIVE_PLACEHOLDER =
-  'Civic Issue Report #36\n• Issue: Large-scale illegal dumping near the drain\n• Location: Near Nandivali Talav, Kalyan East (19.2215, 73.1368)\n• KDMC Reference: CN2026005652\n• Assigned Dept: SWM'
-
-const FIELD_CLASSES =
-  'w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60'
-
-const LABEL_CLASSES = 'block font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-500'
-
-const HEADER_PATTERN = /Civic Issue Report\s*#\s*\d+/i
-const ISSUE_LINE_PATTERN = /^[^\w\n]*Issue\s*:/i
-const BODY_LINE_PATTERN = /^[^\w\n]*(?:Issue|Location|KDMC\s*Ref(?:erence)?|Assigned\s*Dept(?:artment)?)\s*:/i
-const FIELD_LINE_PATTERN = /^[^\w\n]*[A-Za-z][A-Za-z .]{0,30}:\s*/
-const COORD_PATTERN = /(-?\d{1,2}\.\d{4,})\s*°?\s*[NSns]?\s*,\s*(-?\d{1,3}\.\d{4,})\s*°?\s*[EWew]?/
-const COORD_CLEAN_PATTERN =
-  /\(?\s*(?:GPS|Coordinates?|Lat\s*\/?\s*Lng|Lat\s*\/?\s*Long)?\s*:?\s*(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})\s*\)?/gi
-
-interface ParseOptions {
-  defaultCategory: IssueCategory
-  fallbackLatitude: number
-  fallbackLongitude: number
+const STATUS_ACTIVE: Record<IssueStatus, string> = {
+  OPEN: 'bg-red-500/15 border-red-500/60 text-red-200',
+  IN_PROGRESS: 'bg-amber-400/15 border-amber-400/60 text-amber-200',
+  RESOLVED: 'bg-emerald-500/15 border-emerald-500/60 text-emerald-200',
 }
 
-interface ParsedReport {
-  title: string
-  category: IssueCategory
-  description: string
-  landmark: string | null
-  latitude: number
-  longitude: number
+const STATUS_LABEL: Record<IssueStatus, string> = {
+  OPEN: 'Open',
+  IN_PROGRESS: 'In progress',
+  RESOLVED: 'Resolved',
 }
 
-function readStoredAuth(): boolean {
-  try {
-    return window.localStorage.getItem(AUTH_STORAGE_KEY) === 'true'
-  } catch {
-    return false
-  }
+const FIELD_CLASS =
+  'w-full rounded-lg bg-[#0A0A0B] border border-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-zinc-500 focus:ring-1 focus:ring-zinc-500'
+
+type AuthState = 'checking' | 'locked' | 'unlocked'
+
+interface Banner {
+  kind: 'success' | 'error'
+  text: string
 }
 
-function writeStoredAuth(value: boolean): void {
-  try {
-    if (value) {
-      window.localStorage.setItem(AUTH_STORAGE_KEY, 'true')
-    } else {
-      window.localStorage.removeItem(AUTH_STORAGE_KEY)
-    }
-  } catch {
-    return
+function describeError(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const message = (error as { message?: unknown }).message
+    if (typeof message === 'string' && message) return message
   }
-}
-
-function formatDateTime(value: string): string {
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return value
-  }
-
-  return date.toLocaleString('en-IN', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: 'Asia/Kolkata',
-  })
-}
-
-function parseCoordinate(value: string, min: number, max: number): number | null {
-  const trimmed = value.trim()
-
-  if (trimmed.length === 0) {
-    return null
-  }
-
-  const parsed = Number(trimmed)
-
-  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
-    return null
-  }
-
-  return parsed
-}
-
-function isHeaderLine(line: string): boolean {
-  if (HEADER_PATTERN.test(line)) {
-    return true
-  }
-
-  return line.includes('🚨') && !BODY_LINE_PATTERN.test(line)
-}
-
-function splitIntoBlocks(raw: string): string[][] {
-  const lines = raw.replace(/\r\n?/g, '\n').split('\n')
-  const blocks: string[][] = []
-  let current: string[] = []
-  let hasBody = false
-  let hasIssue = false
-  let previousBlank = false
-
-  const flush = () => {
-    if (current.some((line) => line.trim().length > 0)) {
-      blocks.push(current)
-    }
-    current = []
-    hasBody = false
-    hasIssue = false
-  }
-
-  for (const line of lines) {
-    const blank = line.trim().length === 0
-    const isIssueLine = ISSUE_LINE_PATTERN.test(line)
-
-    if ((isHeaderLine(line) && hasBody) || (isIssueLine && hasIssue && previousBlank)) {
-      flush()
-    }
-
-    if (BODY_LINE_PATTERN.test(line)) {
-      hasBody = true
-    }
-
-    if (isIssueLine) {
-      hasIssue = true
-    }
-
-    current.push(line)
-    previousBlank = blank
-  }
-
-  flush()
-
-  return blocks
-}
-
-function extractField(lines: string[], labelSource: string): string | null {
-  const labelPattern = new RegExp('^[^\\w\\n]*' + labelSource + '\\s*:\\s*(.*)$', 'i')
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const match = lines[index].match(labelPattern)
-
-    if (!match) {
-      continue
-    }
-
-    const parts: string[] = []
-
-    if (match[1].trim().length > 0) {
-      parts.push(match[1].trim())
-    }
-
-    for (let next = index + 1; next < lines.length; next += 1) {
-      const candidate = lines[next]
-
-      if (candidate.trim().length === 0 || FIELD_LINE_PATTERN.test(candidate)) {
-        break
-      }
-
-      parts.push(candidate.trim())
-    }
-
-    const joined = parts.join(' ').trim()
-
-    return joined.length > 0 ? joined : null
-  }
-
-  return null
-}
-
-function fallbackIssueText(lines: string[]): string | null {
-  const joined = lines
-    .filter(
-      (line) =>
-        line.replace(/🚨/g, '').trim().length > 0 &&
-        !HEADER_PATTERN.test(line) &&
-        !FIELD_LINE_PATTERN.test(line)
-    )
-    .map((line) => line.replace(/🚨/g, '').trim())
-    .join(' ')
-    .trim()
-
-  return joined.length > 0 ? joined : null
-}
-
-function cleanLandmark(value: string): string | null {
-  const cleaned = value
-    .replace(COORD_CLEAN_PATTERN, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/[\s,|\-–:]+$/g, '')
-    .trim()
-
-  return cleaned.length > 0 ? cleaned : null
-}
-
-function detectCategory(text: string, fallback: IssueCategory): IssueCategory {
-  const lower = text.toLowerCase()
-
-  if (lower.includes('pothole')) {
-    return 'Pothole'
-  }
-
-  if (lower.includes('waterlog') || lower.includes('drain')) {
-    return 'Waterlogging'
-  }
-
-  if (/street\s?light|\blights?\b|lamp\s?post/.test(lower)) {
-    return 'Streetlight'
-  }
-
   return fallback
 }
 
-function parseBlock(lines: string[], index: number, options: ParseOptions): ParsedReport | null {
-  const text = lines.join('\n')
-  const titleMatch = text.match(/Civic Issue Report\s*#\s*(\d+)/i)
-  const reportNumber = titleMatch ? titleMatch[1] : null
-  const title = reportNumber ? `Civic Issue Report #${reportNumber}` : `Imported Report ${index + 1}`
-
-  const issueText = extractField(lines, 'Issue') ?? fallbackIssueText(lines)
-
-  if (!issueText) {
-    return null
-  }
-
-  const locationText = extractField(lines, 'Location')
-  const landmark = locationText ? cleanLandmark(locationText) : null
-  const kdmcReference = extractField(lines, 'KDMC\\s*Ref(?:erence)?')
-  const department = extractField(lines, 'Assigned\\s*Dept(?:artment)?')
-
-  let latitude = options.fallbackLatitude
-  let longitude = options.fallbackLongitude
-  const coordMatch = text.match(COORD_PATTERN)
-
-  if (coordMatch) {
-    const parsedLatitude = Number.parseFloat(coordMatch[1])
-    const parsedLongitude = Number.parseFloat(coordMatch[2])
-
-    if (
-      Number.isFinite(parsedLatitude) &&
-      Number.isFinite(parsedLongitude) &&
-      Math.abs(parsedLatitude) <= 90 &&
-      Math.abs(parsedLongitude) <= 180
-    ) {
-      latitude = parsedLatitude
-      longitude = parsedLongitude
-    }
-  }
-
-  const tags: string[] = []
-
-  if (reportNumber) {
-    tags.push(`Report #${reportNumber}`)
-  }
-
-  if (kdmcReference) {
-    tags.push(`KDMC Ref: ${kdmcReference}`)
-  }
-
-  if (department) {
-    tags.push(department)
-  }
-
-  const prefix = tags.length > 0 ? `[${tags.join(' | ')}] ` : ''
-
-  return {
-    title,
-    category: detectCategory(issueText, options.defaultCategory),
-    description: `${prefix}${issueText}`,
-    landmark,
-    latitude,
-    longitude,
-  }
-}
-
-function parseCivicWatchArchive(raw: string, options: ParseOptions): ParsedReport[] {
-  const reports: ParsedReport[] = []
-
-  splitIntoBlocks(raw).forEach((lines, index) => {
-    const report = parseBlock(lines, index, options)
-
-    if (report) {
-      reports.push(report)
-    }
-  })
-
-  return reports
+function toCoordinate(value: string, fallback: number): number {
+  const parsed = parseFloat(value)
+  return Number.isFinite(parsed) ? parsed : fallback
 }
 
 export default function AdminPage() {
-  const [authChecked, setAuthChecked] = useState<boolean>(false)
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false)
-  const [passcode, setPasscode] = useState<string>('')
-  const [authError, setAuthError] = useState<string | null>(null)
+  const [authState, setAuthState] = useState<AuthState>('checking')
+  const [passcode, setPasscode] = useState('')
+  const [passcodeError, setPasscodeError] = useState('')
 
   const [issues, setIssues] = useState<CivicIssue[]>([])
-  const [loading, setLoading] = useState<boolean>(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [reloadKey, setReloadKey] = useState<number>(0)
-  const [updatingId, setUpdatingId] = useState<string | null>(null)
-  const [uploadingId, setUploadingId] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [issuesLoading, setIssuesLoading] = useState(false)
+  const [issuesError, setIssuesError] = useState('')
 
-  const [rawText, setRawText] = useState<string>('')
   const [defaultCategory, setDefaultCategory] = useState<IssueCategory>('Garbage')
   const [defaultStatus, setDefaultStatus] = useState<IssueStatus>('RESOLVED')
-  const [fallbackLat, setFallbackLat] = useState<string>('19.2215')
-  const [fallbackLng, setFallbackLng] = useState<string>('73.1368')
-  const [importing, setImporting] = useState<boolean>(false)
-  const [importMessage, setImportMessage] = useState<string | null>(null)
-  const [importError, setImportError] = useState<string | null>(null)
+  const [fallbackLat, setFallbackLat] = useState(String(DEFAULT_LAT))
+  const [fallbackLng, setFallbackLng] = useState(String(DEFAULT_LNG))
+  const [rawText, setRawText] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importBanner, setImportBanner] = useState<Banner | null>(null)
+
+  const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null)
+  const [photoUploadingId, setPhotoUploadingId] = useState<string | null>(null)
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
 
   useEffect(() => {
-    setIsAuthenticated(readStoredAuth())
-    setAuthChecked(true)
+    let stored: string | null = null
+    try {
+      stored = window.localStorage.getItem(AUTH_KEY)
+    } catch {
+      stored = null
+    }
+    setAuthState(stored === 'true' ? 'unlocked' : 'locked')
+  }, [])
+
+  const loadIssues = useCallback(async () => {
+    setIssuesLoading(true)
+    setIssuesError('')
+    try {
+      const data = await getCivicIssues()
+      setIssues(data)
+    } catch (error) {
+      setIssuesError(describeError(error, 'Could not load issues.'))
+    } finally {
+      setIssuesLoading(false)
+    }
   }, [])
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      return
+    if (authState === 'unlocked') {
+      void loadIssues()
     }
+  }, [authState, loadIssues])
 
-    let cancelled = false
-
-    const load = async () => {
-      setLoading(true)
-      setLoadError(null)
-
-      try {
-        const data = await getCivicIssues()
-        if (!cancelled) {
-          setIssues(data)
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setLoadError(error instanceof Error ? error.message : 'Failed to load issues.')
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false)
-        }
-      }
+  const parsedReports = useMemo<ParsedCivicReport[]>(() => {
+    if (!rawText.trim()) return []
+    try {
+      return parseWhatsAppExport(
+        rawText,
+        defaultCategory,
+        defaultStatus,
+        toCoordinate(fallbackLat, DEFAULT_LAT),
+        toCoordinate(fallbackLng, DEFAULT_LNG)
+      )
+    } catch {
+      return []
     }
+  }, [rawText, defaultCategory, defaultStatus, fallbackLat, fallbackLng])
 
-    void load()
-
-    return () => {
-      cancelled = true
-    }
-  }, [isAuthenticated, reloadKey])
-
-  const fallbackLatitude = parseCoordinate(fallbackLat, -90, 90)
-  const fallbackLongitude = parseCoordinate(fallbackLng, -180, 180)
-  const fallbackValid = fallbackLatitude !== null && fallbackLongitude !== null
-
-  const parsedReports: ParsedReport[] =
-    fallbackLatitude !== null && fallbackLongitude !== null && rawText.trim().length > 0
-      ? parseCivicWatchArchive(rawText, {
-          defaultCategory,
-          fallbackLatitude,
-          fallbackLongitude,
-        })
-      : []
-
-  const previewReports = parsedReports.slice(0, 2)
-
-  const handleUnlock = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleUnlock = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-
     if (passcode === ADMIN_PASSCODE) {
-      writeStoredAuth(true)
-      setAuthError(null)
+      try {
+        window.localStorage.setItem(AUTH_KEY, 'true')
+      } catch {
+        setPasscodeError('Your browser blocked saving the session. Enable site storage and try again.')
+        return
+      }
       setPasscode('')
-      setIsAuthenticated(true)
+      setPasscodeError('')
+      setAuthState('unlocked')
     } else {
-      setAuthError('Incorrect passcode. Please try again.')
+      setPasscodeError('Incorrect passcode. Check it and try again.')
     }
   }
 
   const handleLock = () => {
-    writeStoredAuth(false)
-    setIsAuthenticated(false)
-    setPasscode('')
-    setAuthError(null)
+    try {
+      window.localStorage.removeItem(AUTH_KEY)
+    } catch {
+      setAuthState('locked')
+    }
     setIssues([])
-    setLoadError(null)
-    setActionError(null)
-    setImportMessage(null)
-    setImportError(null)
+    setAuthState('locked')
   }
 
-  const handleStatusChange = async (issue: CivicIssue, newStatus: IssueStatus) => {
-    if (issue.status === newStatus || updatingId === issue.id) {
-      return
-    }
-
-    const previousStatus = issue.status
-
-    setActionError(null)
-    setUpdatingId(issue.id)
-    setIssues((previous) =>
-      previous.map((item) => (item.id === issue.id ? { ...item, status: newStatus } : item))
-    )
-
+  const handleExportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target
+    const file = input.files?.[0]
+    if (!file) return
     try {
-      await updateCivicIssueStatus(issue.id, newStatus)
+      const text = await file.text()
+      setRawText(text)
+      setImportBanner(null)
     } catch (error) {
-      setIssues((previous) =>
-        previous.map((item) => (item.id === issue.id ? { ...item, status: previousStatus } : item))
-      )
-      setActionError(error instanceof Error ? error.message : 'Failed to update status.')
+      setImportBanner({ kind: 'error', text: describeError(error, 'Could not read that file.') })
     } finally {
-      setUpdatingId(null)
+      input.value = ''
     }
   }
 
-  const handleAttachPhoto = async (issue: CivicIssue, event: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = event.target.files && event.target.files[0] ? event.target.files[0] : null
-    event.target.value = ''
-
-    if (!selected || uploadingId === issue.id) {
-      return
-    }
-
-    setActionError(null)
-    setUploadingId(issue.id)
-
-    try {
-      const publicUrl = await uploadIssuePhoto(selected)
-      const { error } = await supabase.from('civic_issues').update({ photo_url: publicUrl }).eq('id', issue.id)
-
-      if (error) {
-        throw new Error(`Failed to attach photo: ${error.message}`)
-      }
-
-      setIssues((previous) =>
-        previous.map((item) => (item.id === issue.id ? { ...item, photo_url: publicUrl } : item))
-      )
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Failed to attach photo.')
-    } finally {
-      setUploadingId(null)
-    }
-  }
-
-  const handleImport = async () => {
-    if (parsedReports.length === 0 || importing) {
-      return
-    }
-
-    setImportMessage(null)
-    setImportError(null)
+  const handleImportAll = async () => {
+    if (parsedReports.length === 0 || importing) return
     setImporting(true)
-
-    const rows = parsedReports.map((report) => ({
-      category: report.category,
-      description: report.description,
-      latitude: report.latitude,
-      longitude: report.longitude,
-      landmark: report.landmark,
-      photo_url: null,
-      status: defaultStatus,
-    }))
-
-    let insertedCount = 0
-
+    setImportBanner(null)
     try {
+      const rows = parsedReports.map((report) => ({
+        category: report.category,
+        description: report.description.trim() ? report.description : report.title,
+        latitude: report.latitude,
+        longitude: report.longitude,
+        landmark: report.landmark,
+        status: report.status,
+        photo_url: null as string | null,
+      }))
+
       for (let start = 0; start < rows.length; start += INSERT_CHUNK_SIZE) {
         const chunk = rows.slice(start, start + INSERT_CHUNK_SIZE)
         const { error } = await supabase.from('civic_issues').insert(chunk)
-
-        if (error) {
-          throw new Error(error.message)
-        }
-
-        insertedCount += chunk.length
+        if (error) throw error
       }
 
+      const count = rows.length
+      const fresh = await getCivicIssues()
+      setIssues(fresh)
       setRawText('')
-      setImportMessage(
-        `Imported ${insertedCount} ${insertedCount === 1 ? 'report' : 'reports'} as ${STATUS_LABELS[defaultStatus]}.`
-      )
+      setImportBanner({
+        kind: 'success',
+        text: `Imported ${count} ${count === 1 ? 'report' : 'reports'} successfully.`,
+      })
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Unknown error.'
-      setImportError(`Imported ${insertedCount} of ${rows.length} reports before failing: ${reason}`)
+      setImportBanner({ kind: 'error', text: describeError(error, 'Import failed. Nothing further was saved.') })
     } finally {
       setImporting(false)
-      setReloadKey((key) => key + 1)
     }
   }
 
-  if (!authChecked) {
-    return <div className="min-h-screen bg-[#0A0A0B]" />
+  const setRowError = (id: string, message: string) => {
+    setRowErrors((current) => {
+      const next = { ...current }
+      if (message) {
+        next[id] = message
+      } else {
+        delete next[id]
+      }
+      return next
+    })
   }
 
-  if (!isAuthenticated) {
+  const handleStatusChange = async (issue: CivicIssue, newStatus: IssueStatus) => {
+    if (issue.status === newStatus || statusUpdatingId === issue.id) return
+    setStatusUpdatingId(issue.id)
+    setRowError(issue.id, '')
+    try {
+      await updateCivicIssueStatus(issue.id, newStatus)
+      setIssues((current) =>
+        current.map((item) => (item.id === issue.id ? { ...item, status: newStatus } : item))
+      )
+    } catch (error) {
+      setRowError(issue.id, describeError(error, 'Could not update status.'))
+    } finally {
+      setStatusUpdatingId(null)
+    }
+  }
+
+  const handleAttachPhoto = async (issue: CivicIssue, event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target
+    const file = input.files?.[0]
+    if (!file) return
+    setPhotoUploadingId(issue.id)
+    setRowError(issue.id, '')
+    try {
+      const photoUrl = await uploadIssuePhoto(file)
+      const { error } = await supabase.from('civic_issues').update({ photo_url: photoUrl }).eq('id', issue.id)
+      if (error) throw error
+      setIssues((current) =>
+        current.map((item) => (item.id === issue.id ? { ...item, photo_url: photoUrl } : item))
+      )
+    } catch (error) {
+      setRowError(issue.id, describeError(error, 'Could not attach photo.'))
+    } finally {
+      setPhotoUploadingId(null)
+      input.value = ''
+    }
+  }
+
+  if (authState === 'checking') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0A0A0B] px-4 text-zinc-100">
-        <div className="w-full max-w-sm">
-          <form
-            onSubmit={handleUnlock}
-            className="space-y-5 rounded-xl border border-zinc-800 bg-[#141416] p-6"
+      <main className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-zinc-500" />
+      </main>
+    )
+  }
+
+  if (authState === 'locked') {
+    return (
+      <main className="min-h-screen bg-[#0A0A0B] text-zinc-100 flex items-center justify-center px-4">
+        <form
+          onSubmit={handleUnlock}
+          className="w-full max-w-sm rounded-2xl bg-[#141416] border border-zinc-800 p-8 space-y-6"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-zinc-900 border border-zinc-800">
+              <Lock className="h-5 w-5 text-zinc-300" />
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold">Municipal admin</h1>
+              <p className="text-sm text-zinc-500">Enter the passcode to continue.</p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="admin-passcode" className="text-sm text-zinc-400">
+              Passcode
+            </label>
+            <input
+              id="admin-passcode"
+              type="password"
+              autoFocus
+              autoComplete="current-password"
+              value={passcode}
+              onChange={(event) => {
+                setPasscode(event.target.value)
+                setPasscodeError('')
+              }}
+              className={FIELD_CLASS}
+            />
+            {passcodeError && (
+              <p className="flex items-start gap-2 text-sm text-red-400" role="alert">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{passcodeError}</span>
+              </p>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            className="w-full rounded-lg bg-zinc-100 px-4 py-2.5 text-sm font-medium text-zinc-900 hover:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-400 focus:ring-offset-2 focus:ring-offset-[#141416]"
           >
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-950">
-                <Lock className="h-5 w-5" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold leading-tight text-zinc-50">Admin Access</h1>
-                <p className="text-xs text-zinc-500">Civic Watch — Municipal Admin Control</p>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label htmlFor="admin-passcode" className={LABEL_CLASSES}>
-                Admin Passcode
-              </label>
-              <input
-                id="admin-passcode"
-                type="password"
-                value={passcode}
-                onChange={(event) => {
-                  setPasscode(event.target.value)
-                  setAuthError(null)
-                }}
-                autoComplete="current-password"
-                autoFocus
-                placeholder="Enter passcode"
-                className={`${FIELD_CLASSES} py-2.5`}
-              />
-              {authError && (
-                <p role="alert" className="text-sm text-red-400">
-                  {authError}
-                </p>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              className="w-full rounded-lg bg-zinc-100 py-2.5 font-mono text-xs font-semibold uppercase tracking-[0.2em] text-zinc-950 transition hover:bg-white"
-            >
-              Unlock
-            </button>
-          </form>
+            Unlock dashboard
+          </button>
 
           <Link
             href="/"
-            className="mt-4 inline-flex items-center gap-1.5 text-sm text-zinc-500 transition hover:text-zinc-100"
+            className="flex items-center justify-center gap-2 text-sm text-zinc-500 hover:text-zinc-300"
           >
             <ArrowLeft className="h-4 w-4" />
             Back to Feed
           </Link>
-        </div>
-      </div>
+        </form>
+      </main>
     )
   }
 
   return (
-    <div className="min-h-screen bg-[#0A0A0B] text-zinc-100">
-      <header className="border-b border-zinc-800/80">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6">
+    <main className="min-h-screen bg-[#0A0A0B] text-zinc-100">
+      <header className="border-b border-zinc-800 bg-[#0A0A0B]/90 backdrop-blur sticky top-0 z-10">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">
-              Civic Watch — Municipal Admin Control
-            </h1>
-            <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-500">
-              {issues.length} {issues.length === 1 ? 'report' : 'reports'} on record
+            <h1 className="text-xl font-semibold tracking-tight">Civic Watch — Municipal Admin Control</h1>
+            <p className="text-sm text-zinc-500">
+              {issuesLoading && issues.length === 0
+                ? 'Loading issues…'
+                : `${issues.length} ${issues.length === 1 ? 'issue' : 'issues'} on record`}
             </p>
           </div>
-
           <div className="flex items-center gap-2">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-100"
+              className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2 text-sm text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-4 w-4" />
               Back to Feed
             </Link>
             <button
               type="button"
               onClick={handleLock}
-              className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.2em] text-zinc-950 transition hover:bg-white"
+              className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#141416] px-3 py-2 text-sm text-zinc-300 hover:border-red-500/50 hover:text-red-300"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-4 w-4" />
               Lock
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-8 px-4 py-6 sm:px-6 sm:py-8">
-        <section
-          aria-label="WhatsApp archive importer"
-          className="space-y-5 rounded-xl border border-zinc-800 bg-[#141416] p-5"
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300">
-              <Sparkles className="h-4 w-4" />
+      <div className="mx-auto max-w-5xl space-y-8 px-4 py-8">
+        <section className="rounded-2xl border border-zinc-800 bg-[#141416] p-6 space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 border border-zinc-800">
+              <FileText className="h-5 w-5 text-zinc-300" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-zinc-50">WhatsApp Archive Importer</h2>
-              <p className="mt-0.5 text-sm text-zinc-500">
-                Paste copied channel messages. Reports are imported without photos; attach images afterwards from the
-                list below.
+              <h2 className="text-base font-semibold">Import WhatsApp export</h2>
+              <p className="text-sm text-zinc-500">
+                Upload a chat export or paste it below. Every parsed report is previewed before you import.
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-2">
-              <label htmlFor="default-category" className={LABEL_CLASSES}>
-                Default Category
+            <div className="space-y-1.5">
+              <label htmlFor="import-category" className="text-sm text-zinc-400">
+                Default category
               </label>
               <select
-                id="default-category"
+                id="import-category"
                 value={defaultCategory}
-                onChange={(event) => {
-                  const next = CATEGORIES.find((item) => item === event.target.value)
-                  if (next) {
-                    setDefaultCategory(next)
-                  }
-                }}
-                disabled={importing}
-                className={FIELD_CLASSES}
+                onChange={(event) => setDefaultCategory(event.target.value as IssueCategory)}
+                className={FIELD_CLASS}
               >
-                {CATEGORIES.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
+                {CATEGORIES.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
                   </option>
                 ))}
               </select>
             </div>
-
-            <div className="space-y-2">
-              <label htmlFor="default-status" className={LABEL_CLASSES}>
-                Default Status
+            <div className="space-y-1.5">
+              <label htmlFor="import-status" className="text-sm text-zinc-400">
+                Default status
               </label>
               <select
-                id="default-status"
+                id="import-status"
                 value={defaultStatus}
-                onChange={(event) => {
-                  const next = IMPORT_STATUS_OPTIONS.find((item) => item === event.target.value)
-                  if (next) {
-                    setDefaultStatus(next)
-                  }
-                }}
-                disabled={importing}
-                className={FIELD_CLASSES}
+                onChange={(event) => setDefaultStatus(event.target.value as IssueStatus)}
+                className={FIELD_CLASS}
               >
-                {IMPORT_STATUS_OPTIONS.map((item) => (
-                  <option key={item} value={item}>
-                    {STATUS_LABELS[item]}
+                {STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {STATUS_LABEL[status]}
                   </option>
                 ))}
               </select>
             </div>
-
-            <div className="space-y-2">
-              <label htmlFor="fallback-lat" className={LABEL_CLASSES}>
-                Fallback Latitude
+            <div className="space-y-1.5">
+              <label htmlFor="import-lat" className="text-sm text-zinc-400">
+                Fallback latitude
               </label>
               <input
-                id="fallback-lat"
+                id="import-lat"
                 type="text"
                 inputMode="decimal"
                 value={fallbackLat}
                 onChange={(event) => setFallbackLat(event.target.value)}
-                disabled={importing}
-                className={`${FIELD_CLASSES} font-mono`}
+                className={`${FIELD_CLASS} font-mono`}
               />
             </div>
-
-            <div className="space-y-2">
-              <label htmlFor="fallback-lng" className={LABEL_CLASSES}>
-                Fallback Longitude
+            <div className="space-y-1.5">
+              <label htmlFor="import-lng" className="text-sm text-zinc-400">
+                Fallback longitude
               </label>
               <input
-                id="fallback-lng"
+                id="import-lng"
                 type="text"
                 inputMode="decimal"
                 value={fallbackLng}
                 onChange={(event) => setFallbackLng(event.target.value)}
-                disabled={importing}
-                className={`${FIELD_CLASSES} font-mono`}
+                className={`${FIELD_CLASS} font-mono`}
               />
             </div>
           </div>
 
-          {!fallbackValid && (
-            <p role="alert" className="text-xs text-red-400">
-              Enter valid fallback coordinates (latitude between -90 and 90, longitude between -180 and 180).
-            </p>
-          )}
+          <div className="space-y-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-100 hover:border-zinc-500 focus-within:ring-2 focus-within:ring-zinc-500">
+              <Upload className="h-4 w-4" />
+              Upload WhatsApp .txt Export
+              <input
+                type="file"
+                accept=".txt,text/plain"
+                onChange={handleExportFile}
+                className="sr-only"
+              />
+            </label>
+            <textarea
+              value={rawText}
+              onChange={(event) => {
+                setRawText(event.target.value)
+                setImportBanner(null)
+              }}
+              rows={8}
+              placeholder="Or paste the exported WhatsApp chat text here"
+              className={`${FIELD_CLASS} font-mono resize-y`}
+            />
+          </div>
 
-          <textarea
-            value={rawText}
-            onChange={(event) => {
-              setRawText(event.target.value)
-              setImportMessage(null)
-              setImportError(null)
-            }}
-            placeholder={ARCHIVE_PLACEHOLDER}
-            rows={10}
-            disabled={importing}
-            aria-label="Pasted WhatsApp messages"
-            className={`${FIELD_CLASSES} resize-y font-mono text-xs leading-relaxed`}
-          />
-
-          {rawText.trim().length > 0 && fallbackValid && (
-            <div className="space-y-3">
-              <p className="font-mono text-xs text-zinc-300">
-                Parsed {parsedReports.length} Civic Issue {parsedReports.length === 1 ? 'Report' : 'Reports'} ready to
-                import
-              </p>
-
-              {parsedReports.length === 0 && (
-                <p className="text-xs text-zinc-500">
-                  No reports detected. Each report needs an Issue: line or plain description text.
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-medium text-zinc-300">Preview</h3>
+              <span className="text-sm text-zinc-500">
+                {parsedReports.length} {parsedReports.length === 1 ? 'report' : 'reports'} found
+              </span>
+            </div>
+            <div className="max-h-64 overflow-y-auto rounded-lg border border-zinc-800 bg-[#0A0A0B]">
+              {parsedReports.length === 0 ? (
+                <p className="px-4 py-6 text-sm text-zinc-500">
+                  {rawText.trim()
+                    ? 'No reports could be parsed from this text. Check that it is a WhatsApp export.'
+                    : 'Reports appear here as soon as you upload or paste an export.'}
                 </p>
-              )}
-
-              {previewReports.map((report, index) => (
-                <div key={`${report.title}-${index}`} className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-900 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-zinc-100">{report.title}</span>
-                    <span className="rounded border border-zinc-700 bg-black/80 px-2 py-0.5 text-[11px] font-medium text-zinc-100">
-                      {report.category}
-                    </span>
-                  </div>
-                  <p className="line-clamp-2 text-xs text-zinc-400">{report.description}</p>
-                  <p className="text-xs text-zinc-500">{report.landmark ? report.landmark : 'No landmark detected'}</p>
-                  <p className="font-mono text-xs tabular-nums text-zinc-400">
-                    {report.latitude.toFixed(5)}, {report.longitude.toFixed(5)}
-                  </p>
-                </div>
-              ))}
-
-              {parsedReports.length > previewReports.length && (
-                <p className="text-xs text-zinc-500">
-                  and {parsedReports.length - previewReports.length} more not shown in the preview
-                </p>
+              ) : (
+                <ul className="divide-y divide-zinc-800">
+                  {parsedReports.map((report, index) => (
+                    <li key={`${report.reportNumber}-${index}`} className="px-4 py-3 space-y-1">
+                      <p className="text-sm font-medium text-zinc-100">{report.title}</p>
+                      <p className="text-sm text-zinc-400">{report.landmark ?? 'No landmark'}</p>
+                      <p className="font-mono text-xs text-zinc-500">
+                        {report.latitude}, {report.longitude}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
-          )}
+          </div>
 
-          {importMessage && (
+          {importBanner && (
             <div
               role="status"
-              className="flex items-start gap-3 rounded-lg border border-emerald-800/60 bg-emerald-950/60 p-4 text-sm text-emerald-300"
+              className={`flex items-start gap-2 rounded-lg border px-4 py-3 text-sm ${
+                importBanner.kind === 'success'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                  : 'border-red-500/40 bg-red-500/10 text-red-300'
+              }`}
             >
-              <Sparkles className="mt-0.5 h-5 w-5 shrink-0" />
-              <p>{importMessage}</p>
-            </div>
-          )}
-
-          {importError && (
-            <div role="alert" className="rounded-lg border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">
-              {importError}
+              {importBanner.kind === 'success' ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <span>{importBanner.text}</span>
             </div>
           )}
 
           <button
             type="button"
-            onClick={() => {
-              void handleImport()
-            }}
-            disabled={importing || parsedReports.length === 0}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 py-2.5 font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={handleImportAll}
+            disabled={parsedReports.length === 0 || importing}
+            className="inline-flex items-center gap-2 rounded-lg bg-zinc-100 px-5 py-2.5 text-sm font-medium text-zinc-900 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {importing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}
-            {importing ? 'Importing...' : 'Import All Reports'}
+            {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+            Import All Reports
           </button>
         </section>
 
-        <section aria-label="All reports" className="space-y-4">
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-500">
-            All Reports <span className="text-zinc-100">({issues.length})</span>
-          </h2>
+        <section className="space-y-4">
+          <h2 className="text-base font-semibold">All issues</h2>
 
-          {actionError && (
-            <div role="alert" className="rounded-lg border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">
-              {actionError}
+          {issuesError && (
+            <div className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{issuesError}</span>
             </div>
           )}
 
-          {loadError && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300"
-            >
-              <span>{loadError}</span>
-              <button
-                type="button"
-                onClick={() => setReloadKey((key) => key + 1)}
-                className="rounded-md border border-red-900/60 bg-zinc-900 px-3 py-1.5 font-mono text-[11px] uppercase tracking-[0.2em] text-red-300 transition hover:border-red-700"
-              >
-                Retry
-              </button>
+          {issuesLoading && issues.length === 0 && (
+            <div className="flex items-center gap-2 text-sm text-zinc-500">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading issues…
             </div>
           )}
 
-          {loading ? (
-            <div className="space-y-4">
-              {[0, 1, 2].map((item) => (
-                <div
-                  key={item}
-                  className="flex animate-pulse flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#141416] sm:flex-row"
-                >
-                  <div className="aspect-video w-full bg-zinc-800 sm:w-56" />
-                  <div className="flex-1 space-y-3 p-4">
-                    <div className="h-3 w-1/4 rounded bg-zinc-800" />
-                    <div className="h-3 w-full rounded bg-zinc-800" />
-                    <div className="h-3 w-2/3 rounded bg-zinc-800" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : issues.length === 0 && !loadError ? (
-            <div className="rounded-xl border border-dashed border-zinc-800 bg-[#141416] px-4 py-16 text-center">
-              <p className="text-lg font-semibold text-zinc-200">No reports on record</p>
-              <p className="mt-1 text-sm text-zinc-500">New citizen reports and imported archives will appear here.</p>
-            </div>
-          ) : (
-            issues.map((issue) => {
-              const mapsUrl = `https://www.google.com/maps?q=${issue.latitude},${issue.longitude}`
-              const isUpdating = updatingId === issue.id
-              const isUploading = uploadingId === issue.id
+          {!issuesLoading && !issuesError && issues.length === 0 && (
+            <p className="rounded-xl border border-zinc-800 bg-[#141416] px-4 py-8 text-center text-sm text-zinc-500">
+              No issues yet. Import a WhatsApp export above to add the first reports.
+            </p>
+          )}
+
+          <ul className="space-y-4">
+            {issues.map((issue) => {
+              const isUpdating = statusUpdatingId === issue.id
+              const isUploading = photoUploadingId === issue.id
+              const rowError = rowErrors[issue.id]
 
               return (
-                <article
-                  key={issue.id}
-                  className="flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#141416] sm:flex-row"
-                >
-                  {issue.photo_url && (
-                    <img
-                      src={issue.photo_url}
-                      alt={`${issue.category} issue`}
-                      className="aspect-video w-full object-cover sm:w-56 sm:shrink-0"
-                      loading="lazy"
-                    />
-                  )}
+                <li key={issue.id} className="rounded-2xl border border-zinc-800 bg-[#141416] p-5">
+                  <div className="flex flex-col gap-5 sm:flex-row">
+                    <div className="flex shrink-0 flex-col items-start gap-3 sm:w-40">
+                      {issue.photo_url ? (
+                        <img
+                          src={issue.photo_url}
+                          alt={`${issue.category} issue`}
+                          className="h-28 w-40 rounded-lg border border-zinc-800 object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-28 w-40 items-center justify-center rounded-lg border border-dashed border-zinc-800 bg-[#0A0A0B] text-xs text-zinc-600">
+                          No photo
+                        </div>
+                      )}
+                      <label
+                        className={`inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-200 focus-within:ring-2 focus-within:ring-zinc-500 ${
+                          isUploading ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-zinc-500'
+                        }`}
+                      >
+                        {isUploading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <ImagePlus className="h-4 w-4" />
+                        )}
+                        Attach Photo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploading}
+                          onChange={(event) => handleAttachPhoto(issue, event)}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
 
-                  <div className="flex min-w-0 flex-1 flex-col gap-3 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded border border-zinc-700 bg-black/80 px-2.5 py-1 text-xs font-medium text-zinc-100">
-                        {issue.category}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT_STYLES[issue.status]}`} />
+                    <div className="min-w-0 flex-1 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`font-mono text-[11px] font-semibold uppercase tracking-[0.15em] ${STATUS_TEXT_STYLES[issue.status]}`}
+                          className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${CATEGORY_STYLES[issue.category]}`}
                         >
-                          {STATUS_LABELS[issue.status]}
+                          {issue.category}
+                        </span>
+                        <span className={`inline-flex items-center gap-1.5 text-sm ${STATUS_TEXT[issue.status]}`}>
+                          <span className={`h-2 w-2 rounded-full ${STATUS_DOT[issue.status]}`} />
+                          {STATUS_LABEL[issue.status]}
+                        </span>
+                        <span className="text-xs text-zinc-600">
+                          {new Date(issue.created_at).toLocaleDateString()}
                         </span>
                       </div>
-                    </div>
 
-                    {issue.landmark && <p className="text-sm font-semibold text-zinc-100">{issue.landmark}</p>}
+                      <p className="text-sm font-medium text-zinc-200">
+                        {issue.landmark ?? 'No landmark recorded'}
+                      </p>
+                      <p className="text-sm leading-relaxed text-zinc-400">{issue.description}</p>
 
-                    <p className="text-sm leading-relaxed text-zinc-300">{issue.description}</p>
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-500">
-                      <time dateTime={issue.created_at}>{formatDateTime(issue.created_at)}</time>
                       <a
-                        href={mapsUrl}
+                        href={`https://www.google.com/maps?q=${issue.latitude},${issue.longitude}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 border-b border-zinc-100 pb-0.5 font-medium text-zinc-100 transition hover:border-zinc-500 hover:text-zinc-400"
+                        className="inline-flex items-center gap-1.5 font-mono text-xs text-sky-400 hover:text-sky-300"
                       >
-                        <span className="font-mono tabular-nums">
-                          {issue.latitude.toFixed(5)}, {issue.longitude.toFixed(5)}
-                        </span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        {issue.latitude}, {issue.longitude}
                       </a>
-                    </div>
 
-                    <div className="space-y-3 border-t border-zinc-800 pt-3">
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         {STATUSES.map((status) => {
                           const active = issue.status === status
                           return (
                             <button
                               key={status}
                               type="button"
-                              onClick={() => {
-                                void handleStatusChange(issue, status)
-                              }}
                               disabled={isUpdating}
+                              onClick={() => handleStatusChange(issue, status)}
                               aria-pressed={active}
-                              className={`rounded-md border px-2 py-2 font-mono text-[10px] uppercase tracking-wider transition disabled:cursor-not-allowed disabled:opacity-60 sm:text-[11px] ${
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                                 active
-                                  ? 'border-zinc-100 bg-zinc-100 font-semibold text-zinc-950'
-                                  : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                                  ? STATUS_ACTIVE[status]
+                                  : 'border-zinc-800 bg-[#0A0A0B] text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
                               }`}
                             >
-                              {STATUS_LABELS[status]}
+                              {isUpdating && !active && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                              {status}
                             </button>
                           )
                         })}
                       </div>
 
-                      <label
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 ${
-                          isUploading ? 'pointer-events-none opacity-60' : ''
-                        }`}
-                      >
-                        {isUploading ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <ImagePlus className="h-3.5 w-3.5" />
-                        )}
-                        {isUploading ? 'Uploading...' : 'Attach Photo'}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          disabled={isUploading}
-                          onChange={(event) => {
-                            void handleAttachPhoto(issue, event)
-                          }}
-                          className="hidden"
-                        />
-                      </label>
+                      {rowError && (
+                        <p className="flex items-start gap-2 text-sm text-red-400" role="alert">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                          <span>{rowError}</span>
+                        </p>
+                      )}
                     </div>
                   </div>
-                </article>
+                </li>
               )
-            })
-          )}
+            })}
+          </ul>
         </section>
-      </main>
-    </div>
+      </div>
+    </main>
   )
 }
