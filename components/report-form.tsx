@@ -1,176 +1,297 @@
 'use client'
 
-import { useActionState, useEffect, useRef, useState } from 'react'
-import { useFormStatus } from 'react-dom'
-import { ImagePlus, Loader2, MapPin, Send, X } from 'lucide-react'
-import { submitIssue, type SubmitState } from '@/app/actions'
-import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
+import React, { useState } from 'react'
+import { Camera, MapPin, Send, CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react'
+import type { IssueCategory } from '@/lib/supabase'
+import { uploadIssuePhoto, createCivicIssue } from '@/lib/db'
 
-function SubmitButton() {
-  const { pending } = useFormStatus()
-  return (
-    <Button type="submit" disabled={pending} className="w-full gap-2 font-semibold">
-      {pending ? (
-        <>
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-          Filing report…
-        </>
-      ) : (
-        <>
-          <Send className="size-4" aria-hidden="true" />
-          Submit Report
-        </>
-      )}
-    </Button>
-  )
+interface ReportFormProps {
+  onIssueCreated?: () => void
 }
 
-const inputClass =
-  'w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40'
+const CATEGORIES: IssueCategory[] = ['Garbage', 'Pothole', 'Waterlogging', 'Streetlight', 'Other']
 
-const labelClass = 'text-sm font-semibold text-foreground'
+export default function ReportForm({ onIssueCreated }: ReportFormProps) {
+  const [category, setCategory] = useState<IssueCategory>('Garbage')
+  const [file, setFile] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [inputKey, setInputKey] = useState<number>(0)
+  const [latitude, setLatitude] = useState<number | null>(null)
+  const [longitude, setLongitude] = useState<number | null>(null)
+  const [locating, setLocating] = useState<boolean>(false)
+  const [locationError, setLocationError] = useState<string | null>(null)
+  const [landmark, setLandmark] = useState<string>('')
+  const [description, setDescription] = useState<string>('')
+  const [submitting, setSubmitting] = useState<boolean>(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<boolean>(false)
 
-export function ReportForm({ onSuccess }: { onSuccess?: () => void }) {
-  const [state, formAction] = useActionState<SubmitState, FormData>(submitIssue, null)
-  const formRef = useRef<HTMLFormElement>(null)
-  const [preview, setPreview] = useState<string | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const today = new Date().toISOString().slice(0, 10)
-
-  useEffect(() => {
-    if (state?.ok) {
-      formRef.current?.reset()
-      setPreview(null)
-      const timer = setTimeout(() => onSuccess?.(), 1200)
-      return () => clearTimeout(timer)
+  const clearPhoto = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl)
     }
-  }, [state, onSuccess])
-
-  function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (preview) URL.revokeObjectURL(preview)
-    setPreview(file ? URL.createObjectURL(file) : null)
+    setFile(null)
+    setPreviewUrl(null)
+    setInputKey((key) => key + 1)
   }
 
-  function clearPhoto() {
-    if (preview) URL.revokeObjectURL(preview)
-    setPreview(null)
-    if (fileInputRef.current) fileInputRef.current.value = ''
+  const handlePhotoChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files && event.target.files[0] ? event.target.files[0] : null
+
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl)
+    }
+
+    if (!selected) {
+      setFile(null)
+      setPreviewUrl(null)
+      return
+    }
+
+    setFile(selected)
+    setPreviewUrl(URL.createObjectURL(selected))
+    setFormError(null)
+    setSuccess(false)
+  }
+
+  const handleCaptureLocation = () => {
+    setLocationError(null)
+    setSuccess(false)
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError('Geolocation is not supported by this browser.')
+      return
+    }
+
+    setLocating(true)
+
+    navigator.geolocation.getCurrentPosition(
+      (position: GeolocationPosition) => {
+        setLatitude(position.coords.latitude)
+        setLongitude(position.coords.longitude)
+        setLocating(false)
+        setFormError(null)
+      },
+      (error: GeolocationPositionError) => {
+        setLocating(false)
+        if (error.code === error.PERMISSION_DENIED) {
+          setLocationError('Location permission was denied. Please allow location access and try again.')
+        } else if (error.code === error.POSITION_UNAVAILABLE) {
+          setLocationError('Your location is currently unavailable. Please try again.')
+        } else if (error.code === error.TIMEOUT) {
+          setLocationError('Locating timed out. Please try again.')
+        } else {
+          setLocationError('Unable to capture your location. Please try again.')
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
+
+  const resetForm = () => {
+    setCategory('Garbage')
+    clearPhoto()
+    setLatitude(null)
+    setLongitude(null)
+    setLocationError(null)
+    setLandmark('')
+    setDescription('')
+  }
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSuccess(false)
+    setFormError(null)
+
+    if (!file) {
+      setFormError('Please add a photo of the issue.')
+      return
+    }
+
+    if (latitude === null || longitude === null) {
+      setFormError('Please capture your GPS location.')
+      return
+    }
+
+    if (description.trim().length === 0) {
+      setFormError('Please describe the issue.')
+      return
+    }
+
+    setSubmitting(true)
+
+    try {
+      const photoUrl = await uploadIssuePhoto(file)
+
+      await createCivicIssue({
+        category,
+        description: description.trim(),
+        latitude,
+        longitude,
+        landmark,
+        photo_url: photoUrl,
+      })
+
+      resetForm()
+      setSuccess(true)
+      onIssueCreated?.()
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Something went wrong. Please try again.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
-    <form ref={formRef} action={formAction} className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <span className={labelClass}>Photo of the issue</span>
+    <form
+      onSubmit={handleSubmit}
+      className="mx-auto w-full max-w-xl space-y-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6"
+    >
+      {success && (
         <div
-          onClick={() => fileInputRef.current?.click()}
-          className={cn(
-            'group relative flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-md border border-dashed border-input bg-muted/40 px-4 py-6 text-center transition-colors hover:border-ring hover:bg-muted',
-            preview && 'border-solid p-0 min-h-0',
-          )}
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800"
         >
-          {preview ? (
-            <div className="relative w-full h-56">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={preview} alt="Preview of the issue you are reporting" className="h-full w-full object-cover" />
-            </div>
-          ) : (
-            <>
-              <ImagePlus className="size-7 text-muted-foreground" aria-hidden="true" />
-              <span className="text-sm font-medium text-foreground">Tap to add a photo</span>
-              <span className="text-xs text-muted-foreground">JPG or PNG, up to 8MB</span>
-            </>
-          )}
-          <input
-            ref={fileInputRef}
-            id="photo"
-            name="photo"
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={onFileChange}
-          />
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>Thank you! Your issue has been reported successfully.</p>
         </div>
-        {preview && (
-          <button
-            type="button"
-            onClick={clearPhoto}
-            className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-3.5" aria-hidden="true" />
-            Remove photo
-          </button>
+      )}
+
+      {formError && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>{formError}</p>
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <span className="block text-sm font-semibold text-gray-900">Category</span>
+        <div className="flex flex-wrap gap-2">
+          {CATEGORIES.map((item) => {
+            const active = item === category
+            return (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setCategory(item)}
+                aria-pressed={active}
+                disabled={submitting}
+                className={`rounded-full border px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  active
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50'
+                }`}
+              >
+                {item}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <span className="block text-sm font-semibold text-gray-900">Photo</span>
+        {previewUrl ? (
+          <div className="relative overflow-hidden rounded-xl border border-gray-200">
+            <img src={previewUrl} alt="Issue preview" className="h-56 w-full object-cover" />
+            <button
+              type="button"
+              onClick={clearPhoto}
+              disabled={submitting}
+              className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <X className="h-4 w-4" />
+              Remove
+            </button>
+          </div>
+        ) : (
+          <label className="flex h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 text-gray-600 transition hover:border-blue-400 hover:bg-blue-50">
+            <Camera className="h-8 w-8" />
+            <span className="text-sm font-medium">Tap to take or upload a photo</span>
+            <input
+              key={inputKey}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handlePhotoChange}
+              disabled={submitting}
+              className="hidden"
+            />
+          </label>
         )}
       </div>
 
-      <div className="flex flex-col gap-2">
-        <label htmlFor="description" className={labelClass}>
+      <div className="space-y-2">
+        <span className="block text-sm font-semibold text-gray-900">Location</span>
+        <button
+          type="button"
+          onClick={handleCaptureLocation}
+          disabled={locating || submitting}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-800 transition hover:border-blue-400 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {locating ? <Loader2 className="h-5 w-5 animate-spin" /> : <MapPin className="h-5 w-5" />}
+          {locating ? 'Locating...' : 'Capture GPS Location'}
+        </button>
+
+        {latitude !== null && longitude !== null && (
+          <div className="inline-flex items-center gap-2 rounded-full border border-green-200 bg-green-50 px-3 py-1.5 text-sm font-medium text-green-800">
+            <CheckCircle2 className="h-4 w-4" />
+            <span>
+              {latitude.toFixed(6)}, {longitude.toFixed(6)}
+            </span>
+          </div>
+        )}
+
+        {locationError && (
+          <p role="alert" className="flex items-start gap-2 text-sm text-red-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{locationError}</span>
+          </p>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <label htmlFor="landmark" className="block text-sm font-semibold text-gray-900">
+          Landmark <span className="font-normal text-gray-500">(optional)</span>
+        </label>
+        <input
+          id="landmark"
+          type="text"
+          value={landmark}
+          onChange={(event) => setLandmark(event.target.value)}
+          placeholder="e.g. Near Nandivali Talav, Kalyan East"
+          disabled={submitting}
+          className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:cursor-not-allowed disabled:opacity-60"
+        />
+      </div>
+
+      <div className="space-y-2">
+        <label htmlFor="description" className="block text-sm font-semibold text-gray-900">
           Description
         </label>
         <textarea
           id="description"
-          name="description"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          placeholder="Describe the issue clearly..."
+          rows={4}
           required
-          rows={3}
-          placeholder="Describe the issue — size, depth, and any hazard it poses."
-          className={cn(inputClass, 'resize-none leading-relaxed')}
+          disabled={submitting}
+          className="w-full resize-none rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
 
-      <div className="flex flex-col gap-2">
-        <label htmlFor="location" className={labelClass}>
-          Exact location
-        </label>
-        <div className="relative">
-          <MapPin
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <input
-            id="location"
-            name="location"
-            required
-            placeholder="e.g. Nandivali, Talav Road, Kalyan East"
-            className={cn(inputClass, 'pl-9')}
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        <label htmlFor="issueDate" className={labelClass}>
-          Date observed
-        </label>
-        <input
-          id="issueDate"
-          name="issueDate"
-          type="date"
-          required
-          max={today}
-          defaultValue={today}
-          className={inputClass}
-        />
-      </div>
-
-      {state?.error && (
-        <p
-          role="alert"
-          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-        >
-          {state.error}
-        </p>
-      )}
-      {state?.ok && (
-        <p
-          role="status"
-          className="rounded-md border border-status-resolved-foreground/20 bg-status-resolved px-3 py-2 text-sm font-medium text-status-resolved-foreground"
-        >
-          Report submitted. It&apos;s now Pending review by your local authority.
-        </p>
-      )}
-
-      <SubmitButton />
+      <button
+        type="submit"
+        disabled={submitting}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
+        {submitting ? 'Submitting...' : 'Submit Report'}
+      </button>
     </form>
   )
-}
+} 

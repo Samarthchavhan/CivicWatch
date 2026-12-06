@@ -1,63 +1,89 @@
-import type { Issue } from '@/lib/db'
-import { AdminControls } from '@/components/admin-controls'
-import { MapPin, Calendar, FileText } from 'lucide-react'
+import { MapPin, Clock, ExternalLink } from 'lucide-react'
+import type { CivicIssue, IssueStatus } from '@/lib/supabase'
 
-export function IssueCard({ issue, isAdmin }: { issue: Issue & { complaint_no?: string; complaintNo?: string }; isAdmin: boolean }) {
-  const complaintReference = issue.complaint_no || issue.complaintNo
+interface IssueCardProps {
+  issue: CivicIssue
+}
+
+const STATUS_STYLES: Record<IssueStatus, string> = {
+  OPEN: 'border-red-200 bg-red-50 text-red-700',
+  IN_PROGRESS: 'border-blue-200 bg-blue-50 text-blue-700',
+  RESOLVED: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+}
+
+const STATUS_LABELS: Record<IssueStatus, string> = {
+  OPEN: 'Open',
+  IN_PROGRESS: 'In Progress',
+  RESOLVED: 'Resolved',
+}
+
+function formatDateTime(value: string): string {
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) {
+    return value
+  }
+
+  return date.toLocaleString('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kolkata',
+  })
+}
+
+export default function IssueCard({ issue }: IssueCardProps) {
+  const mapsUrl = `https://www.google.com/maps?q=${issue.latitude},${issue.longitude}`
 
   return (
-    <div className="flex flex-col rounded-xl border border-border bg-card text-card-foreground shadow-sm overflow-hidden transition-all hover:shadow-md">
-      {/* Image Section */}
-      {issue.photo_pathname && (
-        <div className="relative aspect-video w-full overflow-hidden bg-muted">
-          <img
-            src={`/api/placeholder-image?path=${issue.photo_pathname}`}
-            alt="Reported issue"
-            className="h-full w-full object-cover"
-          />
-        </div>
-      )}
+    <article className="w-full overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <img
+        src={issue.photo_url}
+        alt={`${issue.category} issue`}
+        className="aspect-video w-full object-cover"
+        loading="lazy"
+      />
 
-      <div className="flex flex-1 flex-col p-4 sm:p-5">
-        {/* Header row: Status & Complaint Reference */}
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-          <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-            issue.status === 'Resolved' 
-              ? 'bg-green-500/10 text-green-600 dark:text-green-400' 
-              : issue.status === 'Officially Filed' 
-              ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400' 
-              : 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400'
-          }`}>
-            {issue.status}
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700">
+            {issue.category}
           </span>
+          <span
+            className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold ${STATUS_STYLES[issue.status]}`}
+          >
+            {STATUS_LABELS[issue.status]}
+          </span>
+        </div>
 
-          {complaintReference && (
-            <div className="inline-flex items-center gap-1 rounded-md bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
-              <FileText className="size-3" />
-              <span>Ref: {complaintReference}</span>
-            </div>
+        <p className="text-sm leading-relaxed text-gray-800">{issue.description}</p>
+
+        <div className="space-y-1.5 text-xs text-gray-500">
+          {issue.landmark && (
+            <p className="flex items-start gap-1.5">
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{issue.landmark}</span>
+            </p>
           )}
+          <p className="flex items-center gap-1.5">
+            <Clock className="h-4 w-4 shrink-0" />
+            <time dateTime={issue.created_at}>{formatDateTime(issue.created_at)}</time>
+          </p>
         </div>
-
-        {/* Description */}
-        <p className="text-sm font-medium text-foreground leading-relaxed mb-4">
-          {issue.description}
-        </p>
-
-        {/* Metadata */}
-        <div className="mt-auto space-y-1.5 text-xs text-muted-foreground border-t border-border/40 pt-3">
-          <div className="flex items-center gap-1.5">
-            <MapPin className="size-3.5 shrink-0 text-muted-foreground/70" />
-            <span className="truncate">{issue.location}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Calendar className="size-3.5 shrink-0 text-muted-foreground/70" />
-            <span>Observed {issue.issue_date}</span>
-          </div>
-        </div>
-
-        {isAdmin && <AdminControls issue={issue} />}
       </div>
-    </div>
+
+      <div className="border-t border-gray-100 p-4">
+        <a
+          href={mapsUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-800 transition hover:border-blue-400 hover:bg-blue-50"
+        >
+          <ExternalLink className="h-4 w-4 shrink-0" />
+          <span>
+            View Exact GPS Pin ({issue.latitude.toFixed(5)}, {issue.longitude.toFixed(5)})
+          </span>
+        </a>
+      </div>
+    </article>
   )
 }
