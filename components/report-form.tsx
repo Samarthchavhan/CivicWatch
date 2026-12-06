@@ -145,12 +145,12 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="mx-auto w-full max-w-xl space-y-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6"
+      className="mx-auto w-full max-w-xl space-y-6 rounded-xl border border-zinc-800 bg-[#141416] p-5 text-zinc-100 sm:p-6"
     >
       {success && (
         <div
           role="status"
-          className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800"
+          className="flex items-start gap-3 rounded-lg border border-emerald-900/60 bg-emerald-950/40 p-4 text-sm text-emerald-300"
         >
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
           <p>Thank you! Your issue has been reported successfully.</p>
@@ -160,7 +160,7 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
       {formError && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+          className="flex items-start gap-3 rounded-lg border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300"
         >
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           <p>{formError}</p>
@@ -168,7 +168,7 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
       )}
 
       <div className="space-y-2">
-        <span className="block text-sm font-semibold text-gray-900">Category</span>
+        <span className="block text-sm font-semibold text-zinc-100">Category</span>
         <div className="flex flex-wrap gap-2">
           {CATEGORIES.map((item) => {
             const active = item === category
@@ -179,10 +179,10 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
                 onClick={() => setCategory(item)}
                 aria-pressed={active}
                 disabled={submitting}
-                className={`rounded-full border px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`rounded-full border px-4 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
                   active
-                    ? 'border-blue-600 bg-blue-600 text-white'
-                    : 'border-gray-300 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50'
+                    ? 'border-zinc-100 bg-zinc-100 font-medium text-zinc-950'
+                    : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
                 }`}
               >
                 {item}
@@ -193,22 +193,22 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
       </div>
 
       <div className="space-y-2">
-        <span className="block text-sm font-semibold text-gray-900">Photo</span>
+        <span className="block text-sm font-semibold text-zinc-100">Photo</span>
         {previewUrl ? (
-          <div className="relative overflow-hidden rounded-xl border border-gray-200">
+          <div className="relative overflow-hidden rounded-lg border border-zinc-800">
             <img src={previewUrl} alt="Issue preview" className="h-56 w-full object-cover" />
             <button
               type="button"
               onClick={clearPhoto}
               disabled={submitting}
-              className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-60"
+              className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-black/80 px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"
             >
               <X className="h-4 w-4" />
               Remove
             </button>
           </div>
         ) : (
-          <label className="flex h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 text-gray-600 transition hover:border-blue-400 hover:bg-blue-50">
+          <label className="flex h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-zinc-700 bg-zinc-900 text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200">
             <Camera className="h-8 w-8" />
             <span className="text-sm font-medium">Tap to take or upload a photo</span>
             <input
@@ -225,19 +225,19 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
       </div>
 
       <div className="space-y-2">
-        <span className="block text-sm font-semibold text-gray-900">Location</span>
+        <span className="block text-sm font-semibold text-zinc-100">Location</span>
         <button
           type="button"
           onClick={handleCaptureLocation}
           disabled={locating || submitting}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-800 transition hover:border-blue-400 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm font-medium text-zinc-200 transition hover:border-zinc-600 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {locating ? <Loader2 className="h-5 w-5 animate-spin" /> : <MapPin className="h-5 w-5" />}
           {locating ? 'Locating...' : 'Capture GPS Location'}
         </button>
 
         {latitude !== null && longitude !== null && (
-          <div className="inline-flex items-center gap-2 rounded-full border border-green-200 bg-green-50 px-3 py-1.5 text-sm font-medium text-green-800">
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-900/60 bg-emerald-950/40 px-3 py-1.5 font-mono text-sm font-medium text-emerald-300">
             <CheckCircle2 className="h-4 w-4" />
             <span>
               {latitude.toFixed(6)}, {longitude.toFixed(6)}
@@ -246,7 +246,7 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
         )}
 
         {locationError && (
-          <p role="alert" className="flex items-start gap-2 text-sm text-red-700">
+          <p role="alert" className="flex items-start gap-2 text-sm text-red-400">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{locationError}</span>
           </p>
@@ -254,8 +254,8 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
       </div>
 
       <div className="space-y-2">
-        <label htmlFor="landmark" className="block text-sm font-semibold text-gray-900">
-          Landmark <span className="font-normal text-gray-500">(optional)</span>
+        <label htmlFor="landmark" className="block text-sm font-semibold text-zinc-100">
+          Landmark <span className="font-normal text-zinc-500">(optional)</span>
         </label>
         <input
           id="landmark"
@@ -264,12 +264,12 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
           onChange={(event) => setLandmark(event.target.value)}
           placeholder="e.g. Near Nandivali Talav, Kalyan East"
           disabled={submitting}
-          className="w-full rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
 
       <div className="space-y-2">
-        <label htmlFor="description" className="block text-sm font-semibold text-gray-900">
+        <label htmlFor="description" className="block text-sm font-semibold text-zinc-100">
           Description
         </label>
         <textarea
@@ -280,18 +280,18 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
           rows={4}
           required
           disabled={submitting}
-          className="w-full resize-none rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
 
       <button
         type="submit"
         disabled={submitting}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
       >
         {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
         {submitting ? 'Submitting...' : 'Submit Report'}
       </button>
     </form>
   )
-} 
+}

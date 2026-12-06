@@ -17,6 +17,6 @@ export interface CivicIssue {
   latitude: number
   longitude: number
   landmark: string | null
-  photo_url: string
+  photo_url: string | null
   status: IssueStatus
 }
