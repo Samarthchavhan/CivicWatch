@@ -11,6 +11,9 @@ interface ReportFormProps {
 
 const CATEGORIES: IssueCategory[] = ['Garbage', 'Pothole', 'Waterlogging', 'Streetlight', 'Other']
 
+const FIELD_CLASSES =
+  'w-full rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60'
+
 export default function ReportForm({ onIssueCreated }: ReportFormProps) {
   const [category, setCategory] = useState<IssueCategory>('Garbage')
   const [file, setFile] = useState<File | null>(null)
@@ -145,12 +148,12 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="mx-auto w-full max-w-xl space-y-6 rounded-xl border border-zinc-800 bg-[#141416] p-5 text-zinc-100 sm:p-6"
+      className="mx-auto w-full max-w-xl space-y-6 rounded-xl border border-zinc-800 bg-[#141416] p-5 text-zinc-100"
     >
       {success && (
         <div
           role="status"
-          className="flex items-start gap-3 rounded-lg border border-emerald-900/60 bg-emerald-950/40 p-4 text-sm text-emerald-300"
+          className="flex items-start gap-3 rounded-lg border border-emerald-800/60 bg-emerald-950/60 p-4 text-sm text-emerald-300"
         >
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
           <p>Thank you! Your issue has been reported successfully.</p>
@@ -179,10 +182,10 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
                 onClick={() => setCategory(item)}
                 aria-pressed={active}
                 disabled={submitting}
-                className={`rounded-full border px-4 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`rounded-full px-4 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${
                   active
-                    ? 'border-zinc-100 bg-zinc-100 font-medium text-zinc-950'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
+                    ? 'border border-zinc-100 bg-zinc-100 font-medium text-zinc-950'
+                    : 'border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
                 }`}
               >
                 {item}
@@ -208,7 +211,7 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
             </button>
           </div>
         ) : (
-          <label className="flex h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-zinc-700 bg-zinc-900 text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200">
+          <label className="flex h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-zinc-800 bg-zinc-900/60 text-zinc-400 transition hover:border-zinc-700">
             <Camera className="h-8 w-8" />
             <span className="text-sm font-medium">Tap to take or upload a photo</span>
             <input
@@ -230,14 +233,14 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
           type="button"
           onClick={handleCaptureLocation}
           disabled={locating || submitting}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm font-medium text-zinc-200 transition hover:border-zinc-600 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {locating ? <Loader2 className="h-5 w-5 animate-spin" /> : <MapPin className="h-5 w-5" />}
           {locating ? 'Locating...' : 'Capture GPS Location'}
         </button>
 
         {latitude !== null && longitude !== null && (
-          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-900/60 bg-emerald-950/40 px-3 py-1.5 font-mono text-sm font-medium text-emerald-300">
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-800/60 bg-emerald-950/60 px-3 py-1.5 font-mono text-sm font-medium text-emerald-300">
             <CheckCircle2 className="h-4 w-4" />
             <span>
               {latitude.toFixed(6)}, {longitude.toFixed(6)}
@@ -264,7 +267,7 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
           onChange={(event) => setLandmark(event.target.value)}
           placeholder="e.g. Near Nandivali Talav, Kalyan East"
           disabled={submitting}
-          className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          className={FIELD_CLASSES}
         />
       </div>
 
@@ -280,14 +283,14 @@ export default function ReportForm({ onIssueCreated }: ReportFormProps) {
           rows={4}
           required
           disabled={submitting}
-          className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          className={`${FIELD_CLASSES} resize-none`}
         />
       </div>
 
       <button
         type="submit"
         disabled={submitting}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-zinc-100 py-2.5 font-semibold text-zinc-950 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
       >
         {submitting ? <Loader2 className="h-5 w-5 animate-spin" /> : <Send className="h-5 w-5" />}
         {submitting ? 'Submitting...' : 'Submit Report'}
