@@ -45,7 +45,7 @@ const HEADER_PATTERN = /Civic Issue Report\s*#\s*\d+/i
 const ISSUE_LINE_PATTERN = /^[^\w\n]*Issue\s*:/i
 const BODY_LINE_PATTERN = /^[^\w\n]*(?:Issue|Location|KDMC\s*Ref(?:erence)?|Assigned\s*Dept(?:artment)?)\s*:/i
 const FIELD_LINE_PATTERN = /^[^\w\n]*[A-Za-z][A-Za-z .]{0,30}:\s*/
-const COORD_PATTERN = /(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})/
+const COORD_PATTERN = /(-?\d{1,2}\.\d{4,})\s*°?\s*[NSns]?\s*,\s*(-?\d{1,3}\.\d{4,})\s*°?\s*[EWew]?/
 const COORD_CLEAN_PATTERN =
   /\(?\s*(?:GPS|Coordinates?|Lat\s*\/?\s*Lng|Lat\s*\/?\s*Long)?\s*:?\s*(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})\s*\)?/gi
 
