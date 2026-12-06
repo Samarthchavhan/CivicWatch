@@ -1,63 +1,66 @@
-import { neon } from '@neondatabase/serverless'
+import { supabase } from '@/lib/supabase'
+import type { CivicIssue, IssueCategory, IssueStatus } from '@/lib/supabase'
 
-export const sql = neon(process.env.DATABASE_URL!)
+export async function uploadIssuePhoto(file: File): Promise<string> {
+  const path = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.]/g, '')}`
 
-export type IssueStatus = 'Pending' | 'Officially Filed' | 'Resolved'
+  const { error } = await supabase.storage.from('issue-photos').upload(path, file)
 
-export type Issue = {
-  id: number
-  description: string
-  location: string
-  issue_date: string
-  photo_pathname: string | null
-  status: IssueStatus
-  complaint_no: string | null
-  created_at: string
-  resolved_at: string | null
-}
-
-export type Stats = {
-  total: number
-  pending: number
-  filed: number
-  resolved: number
-  avgResolutionDays: number | null
-}
-
-export async function getIssues(): Promise<Issue[]> {
-  const rows = await sql`
-    SELECT id, description, location, issue_date, photo_pathname, status, complaint_no, created_at, resolved_at
-    FROM issues
-    ORDER BY created_at DESC
-  `
-  return rows as Issue[]
-}
-
-export async function getStats(): Promise<Stats> {
-  const rows = await sql`
-    SELECT
-      COUNT(*)::int AS total,
-      COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending,
-      COUNT(*) FILTER (WHERE status = 'Officially Filed')::int AS filed,
-      COUNT(*) FILTER (WHERE status = 'Resolved')::int AS resolved,
-      AVG(EXTRACT(EPOCH FROM (resolved_at - created_at)) / 86400.0)
-        FILTER (WHERE status = 'Resolved' AND resolved_at IS NOT NULL) AS avg_resolution_days
-    FROM issues
-  `
-  const row = rows[0] as {
-    total: number
-    pending: number
-    filed: number
-    resolved: number
-    avg_resolution_days: number | null
+  if (error) {
+    throw new Error(`Failed to upload photo: ${error.message}`)
   }
 
-  return {
-    total: row.total,
-    pending: row.pending,
-    filed: row.filed,
-    resolved: row.resolved,
-    avgResolutionDays:
-      row.avg_resolution_days == null ? null : Math.round(Number(row.avg_resolution_days) * 10) / 10,
+  const { data } = supabase.storage.from('issue-photos').getPublicUrl(path)
+
+  return data.publicUrl
+}
+
+export async function createCivicIssue(payload: {
+  category: IssueCategory
+  description: string
+  latitude: number
+  longitude: number
+  landmark?: string
+  photo_url: string
+}): Promise<CivicIssue> {
+  const { data, error } = await supabase
+    .from('civic_issues')
+    .insert({
+      category: payload.category,
+      description: payload.description,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      landmark: payload.landmark?.trim() || null,
+      photo_url: payload.photo_url,
+      status: 'OPEN',
+    })
+    .select()
+    .single()
+
+  if (error) {
+    throw new Error(`Failed to create issue: ${error.message}`)
+  }
+
+  return data as CivicIssue
+}
+
+export async function getCivicIssues(): Promise<CivicIssue[]> {
+  const { data, error } = await supabase
+    .from('civic_issues')
+    .select('*')
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    throw new Error(`Failed to fetch issues: ${error.message}`)
+  }
+
+  return (data ?? []) as CivicIssue[]
+}
+
+export async function updateCivicIssueStatus(id: string, status: IssueStatus): Promise<void> {
+  const { error } = await supabase.from('civic_issues').update({ status }).eq('id', id)
+
+  if (error) {
+    throw new Error(`Failed to update issue status: ${error.message}`)
   }
 }
